@@ -1,25 +1,182 @@
 # Automated SQL Server Backup & Recovery
 
-A beginner-friendly DBA home lab using a five-book library database, PowerShell and SQL Server. Creates timestamped full backups, verifies checksums, logs results, and restores to a separate database without overwriting the original.
+A database administration project that automates SQL Server 
+backups, integrity verification, activity logging, and database 
+recovery using PowerShell and T-SQL.
 
-## Setup
-- Install SQL Server Developer Edition, SSMS and the SqlServer PowerShell module (`Install-Module SqlServer -Scope CurrentUser`).
-- Run `setup.sql` in SSMS. Use a local lab instance and Windows authentication. The scripts assume a current SqlServer module and use TrustServerCertificate for local lab connections only; production should use a trusted certificate.
-- Create C:\SQLBackups and grant the SQL Server service account access to write/read backups; your script account needs folder access and appropriate SQL backup/restore permissions. Restrict access to the folder.
-- Run PowerShell from this repository. For named instances use `-Server 'localhost\SQLEXPRESS'` (or your actual instance).
+The project uses a sample library database to demonstrate 
+recovery following accidental data loss.
+
+## Prerequisites
+
+- [Microsoft SQL Server Developer Edition](https://www.microsoft.com/en-us/sql-server/sql-server-downloads)
+- [SQL Server Management Studio (SSMS)](https://learn.microsoft.com/en-us/ssms/install/install)
+- Windows PowerShell
+- SqlServer PowerShell Module
+
+Install the required PowerShell module:
+
+```powershell
+Install-Module SqlServer -Scope CurrentUser
+```
+
+## Project Files
+
+| File | Description |
+|---|---|
+| setup.sql | Creates and populates the sample database |
+| backup.ps1 | Automates database backup and verification |
+| restore.ps1 | Restores the database and measures recovery time |
+
+## How to Use
+
+### 1. Create the Sample Database
+
+Open `setup.sql` in SQL Server Management Studio and execute 
+the script to create `LibraryDB`.
+
+Example output:
+
+| BookID | Title | Author | PublicationYear |
+|---|---|---|---|
+| 1 | 1984 | George Orwell | 1949 |
+| 2 | The Hobbit | J.R.R. Tolkien | 1937 |
+| 3 | Pride and Prejudice | Jane Austen | 1813 |
+| 4 | Frankenstein | Mary Shelley | 1818 |
+| 5 | The Great Gatsby | F. Scott Fitzgerald | 1925 |
+
+### 2. Back Up the Database
+
+Open PowerShell in the database directory and execute:
 
 ```powershell
 .\backup.ps1
-.\restore.ps1 -BackupFile 'C:\SQLBackups\LibraryDB_REPLACE_WITH_ACTUAL_TIMESTAMP.bak'
 ```
 
-## Recovery drill
-After a successful backup, run `DELETE FROM LibraryDB.dbo.Books WHERE Title = N'The Hobbit';` in SSMS (lab database only). Run restore.ps1 with the actual backup path. Compare `SELECT * FROM LibraryDB.dbo.Books;` and `SELECT * FROM LibraryDB_Recovered.dbo.Books;`. Expect four and five rows respectively on the first run. The restore script refuses to overwrite an existing recovery database. For a repeat drill, manually remove the prior recovery database only after verifying it is disposable, or use a fresh lab instance.
+Example output should look like this:
 
-## Scheduling
-In Windows Task Scheduler create a daily task using powershell.exe with arguments `-NoProfile -File "C:\path\to\backup.ps1"` (replace path). Use a Windows account with appropriate SQL and folder permissions and ensure the module is installed for that account. Test the task manually and review backup.log and task history.
+```text
+2026-12-12 14:30:00 Starting backup: C:\SQLBackups\LibraryDB_20261212_143000_000.bak
+2026-12-12 14:30:03 SUCCESS: Backup created and verified.
+```
 
-## Learning and validation
-Record actual backup duration, file size, restored row count and restore elapsed time. VERIFYONLY is not a substitute for a test restore. This lab uses full copy-only backups, not transaction log or point-in-time recovery. Local backups are not a complete disaster recovery strategy. Future work: retention, off-host copies, encryption and transaction log backups.
+Backups and activity logs are stored in:
 
-Scripts are supplied as a starter implementation; execution against a live SQL Server has not been tested here.
+```text
+C:\SQLBackups\
+├── LibraryDB_20261212_143000_000.bak
+└── backup.log
+```
+
+Ensure the SQL Server service account has read and write 
+permissions to the backup directory.
+
+### 3. Simulate Accidental Data Loss
+
+Execute the following query in SSMS to delete a book:
+
+```sql
+DELETE FROM LibraryDB.dbo.Books
+WHERE Title = 'The Hobbit';
+
+SELECT * FROM LibraryDB.dbo.Books;
+```
+
+Example output:
+
+| BookID | Title | Author | PublicationYear |
+|---|---|---|---|
+| 1 | 1984 | George Orwell | 1949 |
+| 3 | Pride and Prejudice | Jane Austen | 1813 |
+| 4 | Frankenstein | Mary Shelley | 1818 |
+| 5 | The Great Gatsby | F. Scott Fitzgerald | 1925 |
+
+The database now contains four of the original five records.
+
+### 4. Restore the Database
+
+Execute the recovery script using the backup file created 
+in Step 2:
+
+```powershell
+.\restore.ps1 -BackupFile "C:\SQLBackups\LibraryDB_20261212_143000_000.bak"
+```
+
+Replace the example filename with your actual backup filename.
+
+Example output:
+
+```text
+RecoveredBooks
+--------------
+             5
+
+Recovery completed in 2.34 seconds.
+```
+
+The backup is restored to `LibraryDB_Recovered` without 
+overwriting the original database.
+
+### 5. Verify Database Recovery
+
+Execute the following query in SSMS:
+
+```sql
+SELECT * FROM LibraryDB_Recovered.dbo.Books;
+```
+
+Example output:
+
+| BookID | Title | Author | PublicationYear |
+|---|---|---|---|
+| 1 | 1984 | George Orwell | 1949 |
+| 2 | The Hobbit | J.R.R. Tolkien | 1937 |
+| 3 | Pride and Prejudice | Jane Austen | 1813 |
+| 4 | Frankenstein | Mary Shelley | 1818 |
+| 5 | The Great Gatsby | F. Scott Fitzgerald | 1925 |
+
+All five original records have been recovered in this example.
+
+## Schedule Automated Backups (Optional)
+
+Use Windows Task Scheduler to automatically execute the 
+backup script every day.
+
+| Setting | Value |
+|---|---|
+| Task Name | SQL Server Daily Backup |
+| Trigger | Daily |
+| Start Time | 2:00 AM |
+| Program | powershell.exe |
+
+Arguments:
+
+```text
+-NoProfile -File "C:\Scripts\backup.ps1"
+```
+
+Replace the script path with its actual location and configure 
+the task to run under an account with the required permissions.
+
+## Troubleshooting
+
+Both scripts connect to `localhost` by default.
+
+If using a named SQL Server instance such as SQLEXPRESS, 
+specify the instance when executing the scripts.
+
+**Backup:**
+
+```powershell
+.\backup.ps1 -Server "localhost\SQLEXPRESS"
+```
+
+**Recovery:**
+
+```powershell
+.\restore.ps1 -Server "localhost\SQLEXPRESS" -BackupFile "C:\SQLBackups\LibraryDB_TIMESTAMP.bak"
+```
+
+The recovery script will refuse to overwrite an existing 
+`LibraryDB_Recovered` database.
+
